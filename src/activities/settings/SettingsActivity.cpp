@@ -48,11 +48,17 @@ const SettingInfo controlsSettings[controlsSettingsCount] = {
     SettingInfo::Toggle("Long-press Chapter Skip", &CrossPointSettings::longPressChapterSkip),
     SettingInfo::Enum("Short Power Button Click", &CrossPointSettings::shortPwrBtn, {"Ignore", "Sleep", "Page Turn"})};
 
-constexpr int systemSettingsCount = 5;
+constexpr int systemSettingsCount = 8;
 const SettingInfo systemSettings[systemSettingsCount] = {
     SettingInfo::Enum("Time to Sleep", &CrossPointSettings::sleepTimeout,
                       {"1 min", "5 min", "10 min", "15 min", "30 min"}),
-    SettingInfo::Action("KOReader Sync"), SettingInfo::Action("OPDS Browser"), SettingInfo::Action("Clear Cache"),
+  // Remote sleep mode settings
+  SettingInfo::Toggle("Remote Sleep Mode", &CrossPointSettings::remoteSleepModeEnabled),
+  SettingInfo::Value("Remote Sleep Refresh (hrs)", &CrossPointSettings::remoteSleepRefreshHours, {1, 24, 1}),
+  SettingInfo::Action("Test Remote Sleep Now"),
+  SettingInfo::Action("KOReader Sync"),
+  SettingInfo::Action("OPDS Browser"),
+  SettingInfo::Action("Clear Cache"),
     SettingInfo::Action("Check for updates")};
 }  // namespace
 

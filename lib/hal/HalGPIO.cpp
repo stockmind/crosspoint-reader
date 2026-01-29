@@ -2,6 +2,10 @@
 #include <SPI.h>
 #include <esp_sleep.h>
 
+// Some board helpers (e.g., X4 examples) call the following to keep the
+// power-latch / LDO enabled during deep sleep so the battery isn't cut off.
+extern "C" void gpio_deep_sleep_hold_en();
+
 void HalGPIO::begin() {
   inputMgr.begin();
   SPI.begin(EPD_SCLK, SPI_MISO, EPD_MOSI, EPD_CS);
@@ -23,7 +27,7 @@ bool HalGPIO::wasAnyReleased() const { return inputMgr.wasAnyReleased(); }
 
 unsigned long HalGPIO::getHeldTime() const { return inputMgr.getHeldTime(); }
 
-void HalGPIO::startDeepSleep() {
+void HalGPIO::startDeepSleep(bool keepPowerHold) {
   esp_deep_sleep_enable_gpio_wakeup(1ULL << InputManager::POWER_BUTTON_PIN, ESP_GPIO_WAKEUP_GPIO_LOW);
   // Ensure that the power button has been released to avoid immediately turning back on if you're holding it
   while (inputMgr.isPressed(BTN_POWER)) {
@@ -31,6 +35,11 @@ void HalGPIO::startDeepSleep() {
     inputMgr.update();
   }
   // Enter Deep Sleep
+  if (keepPowerHold) {
+    // Enable deep-sleep hold to keep board power-latch / LDO enabled on some boards
+    // (prevents battery from being disconnected during deep sleep)
+    gpio_deep_sleep_hold_en();
+  }
   esp_deep_sleep_start();
 }
 

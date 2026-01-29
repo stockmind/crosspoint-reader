@@ -15,7 +15,17 @@ class CrossPointSettings {
   CrossPointSettings(const CrossPointSettings&) = delete;
   CrossPointSettings& operator=(const CrossPointSettings&) = delete;
 
-  enum SLEEP_SCREEN_MODE { DARK = 0, LIGHT = 1, CUSTOM = 2, COVER = 3, BLANK = 4, SLEEP_SCREEN_MODE_COUNT };
+  // Should match with SettingsActivity text
+  // Note: REMOTE_SLEEP is internal-only, not user-selectable in Settings
+  enum SLEEP_SCREEN_MODE {
+    DARK = 0,
+    LIGHT = 1,
+    CUSTOM = 2,
+    COVER = 3,
+    BLANK = 4,
+    REMOTE_SLEEP = 5,
+    SLEEP_SCREEN_MODE_COUNT
+  };
   enum SLEEP_SCREEN_COVER_MODE { FIT = 0, CROP = 1, SLEEP_SCREEN_COVER_MODE_COUNT };
   enum SLEEP_SCREEN_COVER_FILTER {
     NO_FILTER = 0,
@@ -137,6 +147,11 @@ class CrossPointSettings {
   uint8_t hideBatteryPercentage = HIDE_NEVER;
   // Long-press chapter skip on side buttons
   uint8_t longPressChapterSkip = 1;
+
+  // Remote sleep mode settings
+  uint8_t remoteSleepModeEnabled = 0;   // 0 = disabled, 1 = enabled
+  uint8_t remoteSleepRefreshHours = 4;  // Refresh interval in hours (1-24)
+  char remoteSleepServerUrl[256] = "";  // URL to fetch BMP image from
 
   ~CrossPointSettings() = default;
 

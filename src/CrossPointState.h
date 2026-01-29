@@ -9,6 +9,7 @@ class CrossPointState {
  public:
   std::string openEpubPath;
   uint8_t lastSleepImage;
+  uint32_t lastRemoteSleepFetch = 0;  // Unix epoch of last successful remote sleep fetch
   ~CrossPointState() = default;
 
   // Get singleton instance

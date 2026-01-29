@@ -5,7 +5,9 @@
 #include <HalGPIO.h>
 #include <SDCardManager.h>
 #include <SPI.h>
+#include <WiFi.h>
 #include <builtinFonts/all.h>
+#include <esp_sleep.h>
 
 #include <cstring>
 
@@ -18,6 +20,7 @@
 #include "activities/boot_sleep/BootActivity.h"
 #include "activities/boot_sleep/SleepActivity.h"
 #include "activities/browser/OpdsBookBrowserActivity.h"
+#include "activities/remote_sleep/RemoteSleepActivity.h"
 #include "activities/home/HomeActivity.h"
 #include "activities/home/MyLibraryActivity.h"
 #include "activities/network/CrossPointWebServerActivity.h"
@@ -192,6 +195,11 @@ void waitForPowerRelease() {
 
 // Enter deep sleep mode
 void enterDeepSleep() {
+  // If remote sleep mode enabled, use remote sleep screen to show /sleep.bmp
+    if (SETTINGS.remoteSleepModeEnabled) {
+      SETTINGS.sleepScreen = CrossPointSettings::REMOTE_SLEEP;
+  }
+
   exitActivity();
   enterNewActivity(new SleepActivity(renderer, mappedInputManager));
 
@@ -200,6 +208,35 @@ void enterDeepSleep() {
   Serial.printf("[%lu] [   ] Entering deep sleep.\n", millis());
 
   gpio.startDeepSleep();
+}
+
+// Remote sleep mode deep sleep - renders custom sleep screen and schedules timer wake
+void enterRemoteSleepDeepSleep(uint8_t refreshHours) {
+  // Set sleep screen to REMOTE_SLEEP to use /sleep.bmp directly (bypasses /sleep/ directory)
+  SETTINGS.sleepScreen = CrossPointSettings::REMOTE_SLEEP;
+
+  // Transition to SleepActivity to render the custom image
+  exitActivity();
+  enterNewActivity(new SleepActivity(renderer, mappedInputManager));
+
+  // Put display to sleep
+  display.deepSleep();
+
+  // Disconnect WiFi to save power
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+
+  // Calculate sleep duration
+  uint64_t sleepDurationUs = (uint64_t)refreshHours * 60ULL * 60ULL * 1000000ULL;
+  Serial.printf("[%lu] [RSL] Sleep duration: %llu us (%d hours)\n", millis(), sleepDurationUs, refreshHours);
+
+  // Enable timer wakeup and then enter deep sleep via HalGPIO helper
+  esp_sleep_enable_timer_wakeup(sleepDurationUs);
+
+  Serial.printf("[%lu] [RSL] Entering deep sleep\n", millis());
+  // gpio.startDeepSleep(true) will enable a deep-sleep power-hold on supported
+  // boards so the battery isn't cut while the RTC timer counts down.
+  gpio.startDeepSleep(true);  // Never returns
 }
 
 void onGoHome();
@@ -293,6 +330,36 @@ void setup() {
 
   SETTINGS.loadFromFile();
   KOREADER_STORE.loadFromFile();
+  APP_STATE.loadFromFile();
+
+  // Check if this is a timer wake for remote sleep mode
+  esp_sleep_wakeup_cause_t wakeupCause = esp_sleep_get_wakeup_cause();
+
+  // Check if remote sleep needs refresh (backup for power loss)
+  if (SETTINGS.remoteSleepModeEnabled && wakeupCause != ESP_SLEEP_WAKEUP_TIMER) {
+    // Not a timer wake - check if we need a backup fetch
+    time_t now;
+    time(&now);
+    uint32_t elapsed = (now > APP_STATE.lastRemoteSleepFetch) ? (now - APP_STATE.lastRemoteSleepFetch) : UINT32_MAX;
+    uint32_t thresholdSec = SETTINGS.remoteSleepRefreshHours * 3600;
+
+    // If time is valid and elapsed > threshold, trigger backup fetch
+    if (now > 1700000000 && elapsed > thresholdSec) {
+      Serial.printf("[%lu] [   ] Remote sleep stale, triggering backup fetch\n", millis());
+      setupDisplayAndFonts();
+      exitActivity();
+      enterNewActivity(new RemoteSleepActivity(renderer, mappedInputManager));
+      return;
+    }
+  }
+
+  if (wakeupCause == ESP_SLEEP_WAKEUP_TIMER && SETTINGS.remoteSleepModeEnabled) {
+    Serial.printf("[%lu] [   ] Timer wake detected - entering remote sleep mode\n", millis());
+    setupDisplayAndFonts();
+    exitActivity();
+    enterNewActivity(new RemoteSleepActivity(renderer, mappedInputManager));
+    return;  // Skip normal boot flow
+  }
 
   if (gpio.isWakeupByPowerButton()) {
     // For normal wakeups, verify power button press duration
@@ -308,9 +375,7 @@ void setup() {
   exitActivity();
   enterNewActivity(new BootActivity(renderer, mappedInputManager));
 
-  APP_STATE.loadFromFile();
   RECENT_BOOKS.loadFromFile();
-
   if (APP_STATE.openEpubPath.empty()) {
     onGoHome();
   } else {
