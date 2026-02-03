@@ -128,10 +128,28 @@ void SleepActivity::renderRemoteSleepScreen() const {
   FsFile file;
   if (SdMan.openFileForRead("SLP", "/sleep.bmp", file)) {
     Bitmap bitmap(file, true);
-    if (bitmap.parseHeaders() == BmpReaderError::Ok) {
+    const auto parseResult = bitmap.parseHeaders();
+    if (parseResult == BmpReaderError::Ok) {
       Serial.printf("[%lu] [SLP] Loading remote sleep image: /sleep.bmp\n", millis());
       renderBitmapSleepScreen(bitmap);
       return;
+    } else {
+      Serial.printf("[%lu] [SLP] /sleep.bmp present but parseHeaders failed: %d\n", millis(), (int)parseResult);
+    }
+    file.close();
+  } else {
+    Serial.printf("[%lu] [SLP] /sleep.bmp not found or failed to open via SdMan.openFileForRead\n", millis());
+    const bool exists = SdMan.exists("/sleep.bmp");
+    Serial.printf("[%lu] [SLP] SdMan.exists('/sleep.bmp') = %d\n", millis(), exists);
+    if (exists) {
+      // Try opening directly via SdMan.open to inspect size
+      FsFile f = SdMan.open("/sleep.bmp");
+      if (f) {
+        Serial.printf("[%lu] [SLP] /sleep.bmp size: %llu bytes\n", millis(), (unsigned long long)f.size());
+        f.close();
+      } else {
+        Serial.printf("[%lu] [SLP] /sleep.bmp exists but SdMan.open failed\n", millis());
+      }
     }
   }
   // Fallback if no remote sleep image

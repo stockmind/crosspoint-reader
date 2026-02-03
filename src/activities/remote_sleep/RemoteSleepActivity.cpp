@@ -6,6 +6,7 @@
 #include <WiFi.h>
 #include <esp_sleep.h>
 #include <time.h>
+#include <cstdio>
 
 #include "../../CrossPointSettings.h"
 #include "../../CrossPointState.h"
@@ -22,16 +23,17 @@ void RemoteSleepActivity::onEnter() {
   Activity::onEnter();
   state = RemoteSleepState::INIT;
   stateStartTime = millis();
-
+  // Log, show status and begin WiFi connection
   Serial.printf("[%lu] [RSL] Remote sleep starting\n", millis());
-
   // Show status and begin WiFi connection
+  renderStatus("Remote sleep starting...");
   renderStatus("Connecting...");
   startWifiConnection();
 }
 
 void RemoteSleepActivity::startWifiConnection() {
   Serial.printf("[%lu] [RSL] Loading WiFi credentials\n", millis());
+  renderStatus("Loading WiFi credentials...");
 
   // Load saved credentials
   WIFI_STORE.loadFromFile();
@@ -45,9 +47,13 @@ void RemoteSleepActivity::startWifiConnection() {
   // Use first saved network
   const auto& cred = credentials[0];
   Serial.printf("[%lu] [RSL] Connecting to: %s\n", millis(), cred.ssid.c_str());
-
   WiFi.mode(WIFI_STA);
   WiFi.begin(cred.ssid.c_str(), cred.password.c_str());
+
+  // Show the SSID on-screen so the user knows which network we're attempting
+  char connBuf[128];
+  snprintf(connBuf, sizeof(connBuf), "Connecting to %s...", cred.ssid.c_str());
+  renderStatus(connBuf);
 
   state = RemoteSleepState::CONNECTING_WIFI;
   stateStartTime = millis();
@@ -56,6 +62,7 @@ void RemoteSleepActivity::startWifiConnection() {
 bool RemoteSleepActivity::checkWifiConnection() { return WiFi.status() == WL_CONNECTED; }
 
 bool RemoteSleepActivity::fetchAndSaveImage() {
+  renderStatus("Fetching image...");
   Serial.printf("[%lu] [RSL] Fetching image from: %s\n", millis(), SETTINGS.remoteSleepServerUrl);
 
   HTTPClient http;
@@ -67,6 +74,9 @@ bool RemoteSleepActivity::fetchAndSaveImage() {
 
   if (httpCode != HTTP_CODE_OK) {
     Serial.printf("[%lu] [RSL] HTTP error: %d\n", millis(), httpCode);
+    char errBuf[64];
+    snprintf(errBuf, sizeof(errBuf), "HTTP error: %d", httpCode);
+    handleError(errBuf);
     http.end();
     return false;
   }
@@ -78,6 +88,9 @@ bool RemoteSleepActivity::fetchAndSaveImage() {
   FsFile file;
   if (!SdMan.openFileForWrite("RSL", "/sleep.bmp", file)) {
     Serial.printf("[%lu] [RSL] Failed to open /sleep.bmp for writing\n", millis());
+    char errBuf[96];
+    snprintf(errBuf, sizeof(errBuf), "Failed to write /sleep.bmp");
+    handleError(errBuf);
     http.end();
     return false;
   }
@@ -108,8 +121,11 @@ bool RemoteSleepActivity::fetchAndSaveImage() {
     // Check for timeout
     if (millis() - stateStartTime > HTTP_TIMEOUT_MS) {
       Serial.printf("[%lu] [RSL] HTTP timeout during download\n", millis());
+      char errBuf[96];
+      snprintf(errBuf, sizeof(errBuf), "HTTP timeout during download");
       file.close();
       http.end();
+      handleError(errBuf);
       return false;
     }
 
@@ -123,21 +139,21 @@ bool RemoteSleepActivity::fetchAndSaveImage() {
   http.end();
 
   Serial.printf("[%lu] [RSL] Saved %d bytes to /sleep.bmp\n", millis(), totalWritten);
+  // Let the activity loop show the success message/UI
   return totalWritten > 0;
 }
 
 void RemoteSleepActivity::handleError(const char* message) {
   Serial.printf("[%lu] [RSL] Error: %s\n", millis(), message);
+  // Save and display the error message to the user so they know what happened
   errorMessage = message;
+  renderStatus(message);
   state = RemoteSleepState::ERROR;
   stateStartTime = millis();
-
-  // For now, just log - we'll use default sleep screen on error
 }
 
 void RemoteSleepActivity::renderStatus(const char* status) {
   Serial.printf("[%lu] [RSL] Status: %s\n", millis(), status);
-
   renderer.clearScreen();
   renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() / 2, status, true, EpdFontFamily::BOLD);
   renderer.displayBuffer();
@@ -152,12 +168,16 @@ void RemoteSleepActivity::loop() {
     case RemoteSleepState::CONNECTING_WIFI:
       if (checkWifiConnection()) {
         Serial.printf("[%lu] [RSL] WiFi connected, IP: %s\n", millis(), WiFi.localIP().toString().c_str());
+        char ipBuf[64];
+        snprintf(ipBuf, sizeof(ipBuf), "WiFi connected: %s", WiFi.localIP().toString().c_str());
+        renderStatus(ipBuf);
 
         // Sync time via NTP
         configTime(0, 0, "pool.ntp.org", "time.nist.gov");
         struct tm timeinfo;
         if (getLocalTime(&timeinfo, 5000)) {
           Serial.printf("[%lu] [RSL] NTP time synced\n", millis());
+          renderStatus("Time synced");
         }
 
         renderStatus("Fetching...");
@@ -171,7 +191,7 @@ void RemoteSleepActivity::loop() {
     case RemoteSleepState::FETCHING_IMAGE:
       if (fetchAndSaveImage()) {
         Serial.printf("[%lu] [RSL] Image saved successfully\n", millis());
-
+        renderStatus("Image saved!");
         // Save fetch timestamp
         time_t now;
         time(&now);
@@ -179,14 +199,16 @@ void RemoteSleepActivity::loop() {
           APP_STATE.lastRemoteSleepFetch = now;
           APP_STATE.saveToFile();
           Serial.printf("[%lu] [RSL] Saved fetch timestamp: %lu\n", millis(), (unsigned long)now);
+          char tsBuf[64];
+          snprintf(tsBuf, sizeof(tsBuf), "Saved fetch timestamp: %lu", (unsigned long)now);
+          renderStatus(tsBuf);
         }
-
-        renderStatus("Image saved!");
         state = RemoteSleepState::RENDERING;
       } else {
         // Check if we have a cached image
         if (SdMan.exists("/sleep.bmp")) {
-          Serial.printf("[%lu] [RSL] Fetch failed, using cached image\n", millis());
+            Serial.printf("[%lu] [RSL] Fetch failed, using cached image\n", millis());
+            renderStatus("Using cached image");
           state = RemoteSleepState::RENDERING;
         } else {
           handleError("Fetch failed");
@@ -196,6 +218,7 @@ void RemoteSleepActivity::loop() {
 
     case RemoteSleepState::RENDERING:
       Serial.printf("[%lu] [RSL] Rendering complete, entering deep sleep\n", millis());
+      renderStatus("Rendering complete, entering deep sleep");
       enterRemoteSleepDeepSleep(SETTINGS.remoteSleepRefreshHours);
       // Never reaches here - device enters deep sleep
       break;
