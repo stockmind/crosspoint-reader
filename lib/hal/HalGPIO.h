@@ -39,7 +39,10 @@ class HalGPIO {
   unsigned long getHeldTime() const;
 
   // Setup wake up GPIO and enter deep sleep
-  void startDeepSleep();
+  // If `keepPowerHold` is true, attempt to keep the board's power-latch/LDO
+  // enabled during deep sleep (prevents battery disconnect on some boards).
+  // Defaults to false to preserve current behavior for normal sleep.
+  void startDeepSleep(bool keepPowerHold = false);
 
   // Get battery percentage (range 0-100)
   int getBatteryPercentage() const;
